@@ -102,6 +102,8 @@ struct LockScreenProvider: TimelineProvider {
 
         let doneCount = all.filter { $0.parentId == nil && $0.isDone && $0.dueDate == today }.count
 
+        // The tasks above were read through it: kept until they are no longer needed.
+        withExtendedLifetime(context) {}
         return GlanceSnapshot(isSignedIn: true, calendar: user.settings.calendar.rawValue, day: today,
                               openCount: open.count, doneCount: doneCount, items: GlanceSnapshot.kept(items))
     }

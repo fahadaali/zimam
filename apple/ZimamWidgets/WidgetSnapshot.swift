@@ -87,6 +87,8 @@ struct WidgetSnapshot {
                               minuteOfDay: days.minute(of: time, prayer: task.duePrayer, offset: task.duePrayerOffset))
         }
         let start = user.settings.weekStart
+        // The tasks above were read through it: kept until they are no longer needed.
+        withExtendedLifetime(context) {}
         return WidgetSnapshot(isSignedIn: true, calendar: user.settings.calendar,
                               firstWeekday: (0...6).contains(start) ? start + 1 : Calendar.current.firstWeekday,
                               today: days.today, tomorrow: days.tomorrow, nextMidnight: days.nextMidnight, items: items,

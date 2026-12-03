@@ -120,6 +120,8 @@ struct TodayData {
         let user = SharedSettings.user()
         let calendar = Calendar.current
         let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now.addingTimeInterval(3600)
+        // The tasks above were read through it: kept until they are no longer needed.
+        withExtendedLifetime(context) {}
         return TodayData(isSignedIn: user != nil, calendar: user?.settings.calendar ?? .hijri, tasks: tasks,
                          prayerTimes: times, clockTimes: clock, nextMidnight: midnight,
                          isAvailable: container != nil || user == nil)
