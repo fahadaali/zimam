@@ -66,7 +66,8 @@ struct TodayProvider: TimelineProvider {
         let times = data.upcomingTimes(after: now)
         let shown = Array(times.prefix(TodayData.maxTimes))
         let entries = ([now] + shown).map { data.entry(at: $0) }
-        let reload = times.count > shown.count ? (shown.last ?? data.nextMidnight) : data.nextMidnight
+        var reload = times.count > shown.count ? (shown.last ?? data.nextMidnight) : data.nextMidnight
+        if !data.isAvailable { reload = min(reload, now.addingTimeInterval(TodayData.retry)) }
         completion(Timeline(entries: entries, policy: .after(reload)))
     }
 }
@@ -81,14 +82,23 @@ struct TodayData {
     /// When each of today's tasks with a clock time falls.
     let clockTimes: [UUID: Date]
     let nextMidnight: Date
+    /// False when the store could not be opened: the timeline then asks again soon.
+    var isAvailable = true
+
+    /// How soon a timeline drawn without the store asks for a new one.
+    static let retry: TimeInterval = 15 * 60
 
     /// How many times ahead one timeline holds.
     static let maxTimes = 10
 
     static func load(now: Date) -> TodayData {
         let today = TodayTasks.todayString(now)
-        let context = ModelContext(ZimamStore.shared)
-        let items = TodayTasks.fetch(in: context, today: today)
+        // Without the store (the iPhone locked with its files still protected), no tasks for now
+        // and a new timeline soon (`isAvailable`), rather than stopping the extension.
+        let container = ZimamStore.openForWidget()
+        // Kept for as long as its tasks are read below.
+        let context = container.map { ModelContext($0) }
+        let items = context.map { TodayTasks.fetch(in: $0, today: today) } ?? []
         let tasks = items.map { item in
             WidgetTask(id: item.id, title: item.title, prayer: item.duePrayer, prayerOffset: item.duePrayerOffset,
                        isOverdue: (item.dueDate ?? today) < today)
@@ -111,7 +121,8 @@ struct TodayData {
         let calendar = Calendar.current
         let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now.addingTimeInterval(3600)
         return TodayData(isSignedIn: user != nil, calendar: user?.settings.calendar ?? .hijri, tasks: tasks,
-                         prayerTimes: times, clockTimes: clock, nextMidnight: midnight)
+                         prayerTimes: times, clockTimes: clock, nextMidnight: midnight,
+                         isAvailable: container != nil || user == nil)
     }
 
     /// Today's task times still ahead, by the clock or a prayer: each a moment the next task changes.

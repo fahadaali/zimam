@@ -42,6 +42,11 @@ struct GlanceSnapshot: Codable, Equatable {
         GlanceSnapshot(isSignedIn: false, calendar: "hijri", day: day, openCount: 0, doneCount: 0, items: [])
     }
 
+    /// Signed in, with nothing known about today's tasks yet.
+    static func empty(day: String, calendar: String) -> GlanceSnapshot {
+        GlanceSnapshot(isSignedIn: true, calendar: calendar, day: day, openCount: 0, doneCount: 0, items: [])
+    }
+
     /// For previews and the widget gallery.
     static let placeholder = GlanceSnapshot(
         isSignedIn: true, calendar: "hijri", day: "", openCount: 3, doneCount: 2,

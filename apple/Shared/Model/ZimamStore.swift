@@ -1,6 +1,9 @@
 import Foundation
+import os
 import SwiftData
 import WidgetKit
+
+private let storeLogger = Logger(subsystem: "app.zimam.ios", category: "store")
 
 /// What the app, its widgets and its intents share on this device.
 nonisolated enum ZimamShared {
@@ -67,6 +70,29 @@ enum ZimamStore {
                 fatalError("Cannot open the in-memory store for the tests: \(error)")
             }
         }
+        do {
+            return try openContainer()
+        } catch {
+            fatalError("Cannot open the local store: \(error)")
+        }
+    }
+
+    /// The store for one widget timeline, or nil when it cannot be opened now. The widget
+    /// extension runs while the iPhone is locked (a background refresh or a sync reloads the
+    /// widgets); a store it cannot open there stopped the whole extension, and every widget it
+    /// was drawing at that moment, the prayer one included, stayed a grey placeholder on the Lock
+    /// Screen. The widget then shows what it showed last and asks again soon.
+    static func openForWidget() -> ModelContainer? {
+        do {
+            return try openContainer()
+        } catch {
+            storeLogger.error("Widget could not open the local store: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    private static func openContainer() throws -> ModelContainer {
+        let schema = Schema(zimamModelTypes)
         // Without the App Group in the signed build (a signing mistake), keep the store in the
         // app's own container rather than failing to launch; the widgets then show nothing.
         let hasGroup = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ZimamShared.appGroup)
@@ -74,12 +100,30 @@ enum ZimamStore {
         let configuration = hasGroup
             ? ModelConfiguration(schema: schema, groupContainer: .identifier(ZimamShared.appGroup))
             : ModelConfiguration(schema: schema)
-        do {
-            return try ModelContainer(for: schema, configurations: [configuration])
-        } catch {
-            fatalError("Cannot open the local store: \(error)")
+        #if os(iOS)
+        keepReadableWhileLocked(configuration.url)
+        #endif
+        return try ModelContainer(for: schema, configurations: [configuration])
+    }
+
+    #if os(iOS)
+    /// The store's folder and files readable after the first unlock, as the widgets need while
+    /// the iPhone is locked, whatever protection class the build's signing gives new files.
+    /// SQLite makes its -wal and -shm files anew, and new files take their folder's class, so
+    /// the folder is set too. A file still locked under a stricter class cannot change now; the
+    /// app changes it at its next launch, which happens unlocked.
+    nonisolated private static func keepReadableWhileLocked(_ store: URL) {
+        let manager = FileManager.default
+        let folder = store.deletingLastPathComponent()
+        try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let storePath = store.path(percentEncoded: false)
+        let paths = [folder.path(percentEncoded: false), storePath, storePath + "-wal", storePath + "-shm"]
+        for path in paths where manager.fileExists(atPath: path) {
+            try? manager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                       ofItemAtPath: path)
         }
     }
+    #endif
 
     /// iOS has no container URL for a group the build is not entitled to. macOS returns one all
     /// the same, so the Mac checks that the folder SwiftData keeps the store in can be made there.

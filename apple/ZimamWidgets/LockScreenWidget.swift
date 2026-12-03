@@ -34,27 +34,53 @@ struct LockScreenProvider: TimelineProvider {
             return
         }
         let now = Date()
-        completion(GlanceEntry(date: now, snapshot: Self.load(now: now)))
+        completion(GlanceEntry(date: now, snapshot: Self.loadOrCached(now: now).snapshot))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<GlanceEntry>) -> Void) {
         let now = Date()
-        let snapshot = Self.load(now: now)
+        let loaded = Self.loadOrCached(now: now)
+        let snapshot = loaded.snapshot
         let calendar = Calendar.current
         let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now.addingTimeInterval(3600)
         let timeline = snapshot.timeline(from: now, until: midnight)
         let entries = timeline.dates.map { GlanceEntry(date: $0, snapshot: snapshot) }
-        completion(Timeline(entries: entries, policy: .after(timeline.reload)))
+        // From the last saved snapshot (the store could not be opened): ask again soon.
+        let reload = loaded.isFresh ? timeline.reload : min(timeline.reload, now.addingTimeInterval(Self.retry))
+        completion(Timeline(entries: entries, policy: .after(reload)))
+    }
+
+    /// How soon a timeline drawn from the last saved snapshot asks for a new one.
+    static let retry: TimeInterval = 15 * 60
+
+    private static let cacheKey = "widget.glance.snapshot"
+
+    /// The snapshot read from the store, saved for the times it cannot be read (`isFresh`); or the
+    /// last one saved, as it reads today (`GlanceSnapshot.reading(on:)`).
+    static func loadOrCached(now: Date) -> (snapshot: GlanceSnapshot, isFresh: Bool) {
+        if let snapshot = load(now: now) {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                ZimamShared.defaults.set(data, forKey: cacheKey)
+            }
+            return (snapshot, true)
+        }
+        let today = TodayTasks.todayString(now)
+        guard let user = SharedSettings.user() else { return (.signedOut(day: today), false) }
+        let cached = ZimamShared.defaults.data(forKey: cacheKey)
+            .flatMap { try? JSONDecoder().decode(GlanceSnapshot.self, from: $0) }
+        return (cached?.reading(on: today) ?? .empty(day: today, calendar: user.settings.calendar.rawValue), false)
     }
 
     /// Today's open tasks as the Today screen lists them, with each one's time today: its own
-    /// time, or its prayer's time when the place is known.
-    static func load(now: Date) -> GlanceSnapshot {
+    /// time, or its prayer's time when the place is known. Nil when the store cannot be opened.
+    static func load(now: Date) -> GlanceSnapshot? {
         let today = TodayTasks.todayString(now)
         guard let user = SharedSettings.user() else { return .signedOut(day: today) }
 
-        let context = ModelContext(ZimamStore.shared)
-        let open = TodayTasks.fetch(in: context, today: today)
+        guard let container = ZimamStore.openForWidget() else { return nil }
+        let context = ModelContext(container)
+        let all = TodayTasks.fetchAll(in: context)
+        let open = TodayTasks.open(in: all, today: today)
         let schedule = SharedSettings.prayerSchedule()
         let locale = ZimamLocale.current
         let noon = Calendar.current.startOfDay(for: now).addingTimeInterval(12 * 3600)
@@ -74,7 +100,6 @@ struct LockScreenProvider: TimelineProvider {
             return GlanceSnapshot.Item(id: task.id, title: task.title, prayerText: prayerText, time: time, isOverdue: isOverdue)
         }
 
-        let all = (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { !$0.pendingDelete }))) ?? []
         let doneCount = all.filter { $0.parentId == nil && $0.isDone && $0.dueDate == today }.count
 
         return GlanceSnapshot(isSignedIn: true, calendar: user.settings.calendar.rawValue, day: today,

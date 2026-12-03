@@ -46,7 +46,16 @@ enum TodayTasks {
     }
 
     static func fetch(in context: ModelContext, today: String) -> [TaskItem] {
-        let all = (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { !$0.pendingDelete }))) ?? []
+        open(in: fetchAll(in: context), today: today)
+    }
+
+    /// Every task not waiting to be deleted, read once for callers that need more than today's.
+    static func fetchAll(in context: ModelContext) -> [TaskItem] {
+        (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { !$0.pendingDelete }))) ?? []
+    }
+
+    /// Today's open top-level tasks among `all`, in the Today order.
+    static func open(in all: [TaskItem], today: String) -> [TaskItem] {
         let open = all.filter { task in
             guard task.parentId == nil, !task.isDone, let due = task.dueDate else { return false }
             return due <= today

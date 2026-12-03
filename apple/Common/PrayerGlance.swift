@@ -88,8 +88,10 @@ nonisolated struct PrayerEntry: TimelineEntry, Sendable {
     /// An entry now and at every change in the next day (each adhan, half an hour after it, and
     /// midnight), and each minute in the hour before each adhan and the half hour after it, for the
     /// one-line widgets' minutes (`minutes`, `countdownHasHours`); then a new timeline. The other
-    /// sizes' countdown is the system's (`Text(_:style: .timer)`).
-    static func timeline(place: PrayerPlace?, now: Date = Date()) -> Timeline<PrayerEntry> {
+    /// sizes' countdown is the system's (`Text(_:style: .timer)`), so without `everyMinute` (any
+    /// other size) the timeline holds the changes alone: some ten entries a day rather than some
+    /// five hundred, each of which WidgetKit draws ahead for every Lock Screen appearance.
+    static func timeline(place: PrayerPlace?, now: Date = Date(), everyMinute: Bool = true) -> Timeline<PrayerEntry> {
         guard let place else {
             return Timeline(entries: [PrayerEntry(date: now, place: nil)], policy: .never)
         }
@@ -99,9 +101,9 @@ nonisolated struct PrayerEntry: TimelineEntry, Sendable {
         let adhans = Set(([now] + changes).compactMap { clock.state(at: $0)?.time })
         let before = Int(hour / minute)
         let after = Int(PrayerClock.elapsedWindow / minute)
-        let minutes = adhans.flatMap { adhan in
+        let minutes = everyMinute ? adhans.flatMap { adhan in
             (-before...after).map { adhan.addingTimeInterval(Double($0) * minute) }
-        }
+        } : []
         let dates = Array(Set([now] + changes + minutes.filter { $0 > now && $0 < end })).sorted()
         let entries = dates.map { PrayerEntry(date: $0, place: place) }
         return Timeline(entries: entries, policy: .after(end))
