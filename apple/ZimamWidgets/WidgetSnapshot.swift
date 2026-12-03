@@ -14,6 +14,9 @@ struct WidgetSnapshot {
     let nextMidnight: Date
     /// Open tasks: not done and not deleted, with a date or without.
     let items: [WidgetItem]
+    /// False when the store could not be opened (the iPhone locked with its files still
+    /// protected): no tasks for now, and a new timeline soon (`reloadDate(now:)`).
+    var isAvailable = true
 
     var formatter: DualDateFormatter {
         DualDateFormatter(primary: calendar, locale: ZimamLocale.current)
@@ -54,8 +57,12 @@ struct WidgetSnapshot {
     /// times ahead than one timeline holds.
     func reloadDate(now: Date) -> Date {
         let times = timesAhead(of: now)
-        return times.count > Self.maxTimes ? times[Self.maxTimes - 1] : nextMidnight
+        let reload = times.count > Self.maxTimes ? times[Self.maxTimes - 1] : nextMidnight
+        return isAvailable ? reload : min(reload, now.addingTimeInterval(Self.retry))
     }
+
+    /// How soon a timeline drawn without the store asks for a new one.
+    private static let retry: TimeInterval = 15 * 60
 
     // MARK: Reading the store
 
@@ -66,8 +73,10 @@ struct WidgetSnapshot {
                                   today: days.today, tomorrow: days.tomorrow, nextMidnight: days.nextMidnight, items: [])
         }
         let schedule = SharedSettings.prayerSchedule()
-        let context = ModelContext(ZimamStore.shared)
-        let all = (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { !$0.pendingDelete }))) ?? []
+        let container = ZimamStore.openForWidget()
+        // Kept for as long as its tasks are read below.
+        let context = container.map { ModelContext($0) }
+        let all = context.map { TodayTasks.fetchAll(in: $0) } ?? []
         let items = all.filter { !$0.isDone }.map { task -> WidgetItem in
             let span = WidgetTaskSpan.span(for: task)
             let time = task.dueDate.flatMap { days.time(dueDay: $0, dueTime: task.dueTime, prayer: task.duePrayer,
@@ -78,9 +87,12 @@ struct WidgetSnapshot {
                               minuteOfDay: days.minute(of: time, prayer: task.duePrayer, offset: task.duePrayerOffset))
         }
         let start = user.settings.weekStart
+        // The tasks above were read through it: kept until they are no longer needed.
+        withExtendedLifetime(context) {}
         return WidgetSnapshot(isSignedIn: true, calendar: user.settings.calendar,
                               firstWeekday: (0...6).contains(start) ? start + 1 : Calendar.current.firstWeekday,
-                              today: days.today, tomorrow: days.tomorrow, nextMidnight: days.nextMidnight, items: items)
+                              today: days.today, tomorrow: days.tomorrow, nextMidnight: days.nextMidnight, items: items,
+                              isAvailable: container != nil)
     }
 
     /// For the widget gallery and placeholders: a believable week around today.

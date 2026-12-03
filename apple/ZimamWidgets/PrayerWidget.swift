@@ -40,7 +40,17 @@ struct PrayerProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<PrayerEntry>) -> Void) {
-        completion(PrayerEntry.timeline(place: SharedSettings.prayerPlace()))
+        completion(PrayerEntry.timeline(place: SharedSettings.prayerPlace(), everyMinute: Self.needsMinutes(context.family)))
+    }
+
+    /// Only the line above the Lock Screen clock shows whole minutes (`PrayerEntry.minutes`); the
+    /// other sizes count down with the system's timer.
+    private static func needsMinutes(_ family: WidgetFamily) -> Bool {
+        #if os(iOS)
+        family == .accessoryInline
+        #else
+        false
+        #endif
     }
 }
 
